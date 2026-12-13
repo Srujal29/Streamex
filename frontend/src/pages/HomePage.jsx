@@ -53,7 +53,7 @@ const HomePage = () => {
   // **Helper function for profile pic fallback**
   const getProfilePic = (profilePic) => {
     if (!profilePic || profilePic === "") return "/default-avatar.png";
-    return profilePic.startsWith("http") ? profilePic : `http://localhost:5001${profilePic}`;
+    return profilePic;
   };
 
   return (
@@ -75,7 +75,7 @@ const HomePage = () => {
           <NoFriendsFound />
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {friends.map((friend, idx) =>
+            {friends.map((friend) =>
               friend?._id ? <FriendCard key={friend._id} friend={friend} /> : null
             )}
           </div>
@@ -119,7 +119,14 @@ const HomePage = () => {
                     <div className="card-body p-5 space-y-4">
                       <div className="flex items-center gap-3">
                         <div className="avatar size-16 rounded-full">
-                          <img src={getProfilePic(user.profilePic)} alt={user.fullName || "User"} />
+                          <img
+                            src={getProfilePic(user.profilePic)}
+                            alt={user.fullName || "User"}
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = "/default-avatar.png";
+                            }}
+                          />
                         </div>
 
                         <div>

@@ -25,8 +25,13 @@ const STREAM_API_KEY = import.meta.env.VITE_STREAM_API_KEY;
 
 // Global client and channel cache
 let globalStreamClient = null;
+let globalVideoToken = null;
 let channelCache = new Map();
 let connectionPromise = null;
+let activeListeners = {
+  onStateChange: null,
+  onError: null,
+};
 
 // FIXED: Better video client management
 const videoClientMap = new Map(); // Track video clients per user
@@ -43,7 +48,7 @@ const getOrCreateVideoClient = async (apiKey, user, token) => {
         console.log("📹 Using existing video client for user:", userId);
         return existingClient;
       }
-    } catch (error) {
+    } catch {
       console.log("📹 Existing client invalid, creating new one");
       videoClientMap.delete(userId);
     }
@@ -136,6 +141,10 @@ const ChatPage = () => {
 
   const mountedRef = useRef(true);
   const initializingRef = useRef(false);
+  const authUserRef = useRef(authUser);
+  authUserRef.current = authUser;
+
+  const authUserId = authUser?._id;
 
   // FIXED: Enhanced cleanup with proper video client handling
   const cleanupConnection = useCallback(async () => {
@@ -176,23 +185,29 @@ const ChatPage = () => {
 
   // Get or create Stream client
   const getStreamClient = useCallback(() => {
+    activeListeners.onStateChange = (state) => {
+      if (mountedRef.current) setConnectionState(state);
+    };
+    activeListeners.onError = (message) => {
+      if (mountedRef.current) {
+        setConnectionState('error');
+        setError(message);
+      }
+    };
+
     if (!globalStreamClient) {
       console.log("📱 Creating new Stream client");
       globalStreamClient = new StreamChat(STREAM_API_KEY);
       
       globalStreamClient.on('connection.changed', (event) => {
-        console.log('🔄 Connection state:', event.type);
-        if (mountedRef.current) {
-          setConnectionState(event.type === 'connection.recovered' ? 'connected' : 'connecting');
-        }
+        console.log('🔄 Connection state:', event.type, 'online:', event.online);
+        const nextState = event.online || event.type === 'connection.recovered' ? 'connected' : 'connecting';
+        activeListeners.onStateChange?.(nextState);
       });
 
       globalStreamClient.on('connection.error', (error) => {
         console.error('🚫 Connection error:', error);
-        if (mountedRef.current) {
-          setConnectionState('error');
-          setError(error.message);
-        }
+        activeListeners.onError?.(error.message);
       });
     }
     return globalStreamClient;
@@ -216,7 +231,7 @@ const ChatPage = () => {
 
     const channel = await rateLimitHandler.executeWithRetry(
       channelOperation,
-      authUser._id,
+      authUserId,
       'channel-create',
       2
     );
@@ -224,11 +239,19 @@ const ChatPage = () => {
     // Cache the channel
     channelCache.set(channelId, channel);
     return channel;
-  }, [authUser]);
+  }, [authUserId]);
 
   // Initialize chat with comprehensive rate limiting
   const initializeChat = useCallback(async () => {
-    if (initializingRef.current || !authUser || !targetUserId || authLoading) {
+    const currentUser = authUserRef.current;
+    if (initializingRef.current || !authUserId || !currentUser || !targetUserId || authLoading) {
+      return;
+    }
+
+    if (!STREAM_API_KEY) {
+      setError("Missing Stream API key configuration (VITE_STREAM_API_KEY).");
+      setConnectionState('error');
+      setLoading(false);
       return;
     }
 
@@ -237,7 +260,7 @@ const ChatPage = () => {
       try {
         await connectionPromise;
         return;
-      } catch (error) {
+      } catch {
         console.log("Previous connection failed, starting new one");
       }
     }
@@ -252,41 +275,47 @@ const ChatPage = () => {
         console.log("🚀 Starting rate-limited chat initialization...");
         
         const client = getStreamClient();
-        
-        // Check if user is already connected
-        if (client.user?.id === authUser._id) {
-          console.log("👤 User already connected");
-          if (mountedRef.current) {
-            setChatClient(client);
-            setConnectionState('connected');
-          }
-        } else {
-          // Initialize users with rate limiting
+        const channelId = [currentUser._id, targetUserId].sort().join("-");
+
+        // Ensure both users exist in Stream if this channel isn't cached yet
+        let tokenResponse = null;
+        if (client.user?.id !== currentUser._id || !channelCache.has(channelId)) {
           const userInitOperation = async () => {
             console.log("📝 Initializing users...");
             return await initializeChatUsers(targetUserId);
           };
 
-          const tokenResponse = await rateLimitHandler.executeWithRetry(
+          tokenResponse = await rateLimitHandler.executeWithRetry(
             userInitOperation,
-            authUser._id,
+            currentUser._id,
             'user-init',
             2
           );
 
           if (!mountedRef.current) return;
 
-          // Store video token for later use
-          setVideoToken(tokenResponse.videoToken || tokenResponse.token);
-
+          globalVideoToken = tokenResponse.videoToken || tokenResponse.token;
+          setVideoToken(globalVideoToken);
+        } else if (globalVideoToken) {
+          setVideoToken(globalVideoToken);
+        }
+        
+        // Check if user is already connected
+        if (client.user?.id === currentUser._id) {
+          console.log("👤 User already connected");
+          if (mountedRef.current) {
+            setChatClient(client);
+            setConnectionState('connected');
+          }
+        } else {
           // Connect user with rate limiting
           const connectOperation = async () => {
             console.log("🔑 Connecting user...");
             return await client.connectUser(
               {
-                id: authUser._id,
-                name: authUser.fullName,
-                image: authUser.profilePic || "/default-avatar.png",
+                id: currentUser._id,
+                name: currentUser.fullName,
+                image: currentUser.profilePic || "/default-avatar.png",
               },
               tokenResponse.token
             );
@@ -294,7 +323,7 @@ const ChatPage = () => {
 
           await rateLimitHandler.executeWithRetry(
             connectOperation,
-            authUser._id,
+            currentUser._id,
             'user-connect',
             2
           );
@@ -311,11 +340,10 @@ const ChatPage = () => {
         }
 
         // Create channel with rate limiting
-        const channelId = [authUser._id, targetUserId].sort().join("-");
         const currentChannel = await getOrCreateChannel(
           client, 
           channelId, 
-          [authUser._id, targetUserId]
+          [currentUser._id, targetUserId]
         );
 
         if (mountedRef.current) {
@@ -357,7 +385,7 @@ const ChatPage = () => {
     })();
 
     return connectionPromise;
-  }, [authUser, targetUserId, authLoading, getStreamClient, getOrCreateChannel]);
+  }, [authUserId, targetUserId, authLoading, getStreamClient, getOrCreateChannel]);
 
   // FIXED: Better video call handling with proper error management
   const handleVideoCall = async () => {
@@ -466,7 +494,7 @@ const ChatPage = () => {
     
     if (authLoading) return;
     
-    if (!authUser || !targetUserId) {
+    if (!authUserId || !targetUserId) {
       setLoading(false);
       return;
     }
@@ -474,24 +502,24 @@ const ChatPage = () => {
     // Add a small delay before initializing to prevent rapid requests
     const timeoutId = setTimeout(() => {
       initializeChat();
-    }, 1000);
+    }, 300);
 
     return () => {
       clearTimeout(timeoutId);
       mountedRef.current = false;
     };
-  }, [authUser, targetUserId, authLoading, initializeChat]);
+  }, [authUserId, targetUserId, authLoading, initializeChat]);
 
   // FIXED: Always cleanup on unmount, not just on logout
   useEffect(() => {
     return () => {
       mountedRef.current = false;
-      if (authUser?._id) {
+      if (authUserId) {
         // Always cleanup video client when component unmounts
-        disconnectVideoClient(authUser._id);
+        disconnectVideoClient(authUserId);
       }
     };
-  }, [authUser]);
+  }, [authUserId]);
 
   // Cleanup on page unload
   useEffect(() => {

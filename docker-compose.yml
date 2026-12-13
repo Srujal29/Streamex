@@ -1,0 +1,54 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "5001:5001"
+    environment:
+      PORT: 5001
+      NODE_ENV: ${NODE_ENV:-production}
+      MONGO_URI: ${MONGO_URI}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      STREAM_API_KEY: ${STREAM_API_KEY}
+      STREAM_API_SECRET: ${STREAM_API_SECRET}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+    networks:
+      - streamex-net
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_STREAM_API_KEY: ${VITE_STREAM_API_KEY:-${STREAM_API_KEY:-}}
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+    networks:
+      - streamex-net
+    restart: unless-stopped
+
+  # Optional local MongoDB service.
+  # Start with: docker compose --profile local-db up --build
+  # And set MONGO_URI=mongodb://mongo:27017/streamex in .env
+  mongo:
+    image: mongo:7
+    profiles:
+      - local-db
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - streamex-net
+    restart: unless-stopped
+
+volumes:
+  mongo_data:
+
+networks:
+  streamex-net:
+    driver: bridge

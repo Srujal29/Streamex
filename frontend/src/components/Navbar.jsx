@@ -13,7 +13,7 @@ const Navbar = () => {
 
   const getProfilePic = (profilePic) => {
     if (!profilePic || profilePic === "") return "/default-avatar.png";
-    return profilePic.startsWith("http") ? profilePic : `http://localhost:5001${profilePic}`;
+    return profilePic;
   };
 
   if (isLoading) return null;
@@ -45,7 +45,14 @@ const Navbar = () => {
 
           <div className="avatar">
             <div className="w-9 rounded-full">
-              <img src={getProfilePic(authUser?.profilePic)} alt="User Avatar" />
+              <img
+                src={getProfilePic(authUser?.profilePic)}
+                alt="User Avatar"
+                onError={(e) => {
+                  e.currentTarget.onerror = null;
+                  e.currentTarget.src = "/default-avatar.png";
+                }}
+              />
             </div>
           </div>
 

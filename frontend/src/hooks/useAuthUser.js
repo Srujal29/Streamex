@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getAuthUser } from "../lib/api";
 
@@ -8,15 +9,16 @@ const useAuthUser = () => {
     retry: false,
   });
 
-  const authUser = data?.user
-    ? {
-        ...data.user,
-        profilePic:
-          data.user.profilePic && data.user.profilePic !== ""
-            ? data.user.profilePic
-            : "/default-avatar.png",
-      }
-    : null;
+  const authUser = useMemo(() => {
+    if (!data?.user) return null;
+    return {
+      ...data.user,
+      profilePic:
+        data.user.profilePic && data.user.profilePic !== ""
+          ? data.user.profilePic
+          : "/default-avatar.png",
+    };
+  }, [data]);
 
   return { authUser, isLoading: queryLoading };
 };
